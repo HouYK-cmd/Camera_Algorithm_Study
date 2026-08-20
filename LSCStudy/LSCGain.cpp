@@ -1,11 +1,6 @@
-#pragma once
-#include <iostream>
-#include <fstream>
 #include "LSCGain.h"
-#include <algorithm>
-// =============================================================================
-// 2. LSC 校正核心类（保持不变，仅优化注释）
-// =============================================================================
+
+const std::array < const char*, 4 > LSCGridCorrection::channelNames = { "R", "Gr", "Gb", "B" };
 
 /**
  * @brief 基于网格的镜头阴影校正（LSC）类
@@ -16,16 +11,16 @@ LSCGridCorrection::LSCGridCorrection(int w, int h, int gc, int gr)
     step_x_ = static_cast<float>(width_ - 1) / (grid_cols_ - 1);
     step_y_ = static_cast<float>(height_ - 1) / (grid_rows_ - 1);
     for (int i = 0; i < 4; ++i)
+    {
         gains_[i].assign(grid_rows_ * grid_cols_, 1.0f);
+    }
 }
 // 设置指定通道的增益表（必须与网格尺寸匹配）
 void LSCGridCorrection::setGainTable(int ch, const std::vector<float>& g) {
-
     if (g.size() == gains_[ch].size())
     {
         gains_[ch] = g;
     }
-
 }
 
 void LSCGridCorrection::correctImage(const std::vector<uint16_t>& in, std::vector<uint16_t>& out) {
@@ -78,13 +73,13 @@ int LSCGridCorrection::writeRawFile(const std::string& filename, const std::vect
     }
 }
 
-std::vector<uint16_t> LSCGridCorrection::readRawFile(const std::string& filename, int width, int height) {
+std::vector<uint16_t> LSCGridCorrection::readRawFile(const std::string& filename) {
     std::ifstream file(filename, std::ios::binary);
     if (!file.is_open()) {
         throw std::runtime_error("Cannot open file: " + filename);
     }
 
-    const std::size_t expectedBytes = static_cast<std::size_t>(width) * height * sizeof(uint16_t);
+    const std::size_t expectedBytes = static_cast<std::size_t>(width_) * height_ * sizeof(uint16_t);
     file.seekg(0, std::ios::end);
     const std::size_t fileSize = static_cast<std::size_t>(file.tellg());
     file.seekg(0, std::ios::beg);
@@ -94,7 +89,7 @@ std::vector<uint16_t> LSCGridCorrection::readRawFile(const std::string& filename
             " bytes, got " + std::to_string(fileSize) + " bytes.");
     }
 
-    std::vector<uint16_t> data(width * height);
+    std::vector<uint16_t> data(width_ * height_);
     file.read(reinterpret_cast<char*>(data.data()), expectedBytes);
     if (!file) {
         throw std::runtime_error("Failed to read file: " + filename);
@@ -105,121 +100,72 @@ std::vector<uint16_t> LSCGridCorrection::readRawFile(const std::string& filename
 /**
  * @brief 从均匀标定 RAW 图生成四个通道的增益表
  * @param raw   输入的标定图像（RGGB 排列）
- * @param w     图像宽度
- * @param h     图像高度
- * @param gc    网格列数
- * @param gr    网格行数
- * @param lsc   需要填充增益表的校正对象
  */
-void LSCGridCorrection::generateGainTables(const std::vector<uint16_t>& raw, int w, int h,
-    int gc, int gr, LSCGridCorrection& lsc) {
-
-    gain_ch = GenerateGainTables(raw);
-    //// ---- 1. 计算中心区域（10% 窗口）各通道参考值 ----
-    //int cx0 = w / 2 - w / 20, cx1 = w / 2 + w / 20;
-    //int cy0 = h / 2 - h / 20, cy1 = h / 2 + h / 20;
-    //double sum[4] = { 0.0 };
-    //int cnt[4] = { 0 };
-    //for (int y = cy0; y < cy1; ++y) {
-    //    for (int x = cx0; x < cx1; ++x) {
-    //        int ch = (y & 1) ? ((x & 1) ? 3 : 2) : ((x & 1) ? 1 : 0);
-    //        sum[ch] += raw[y * w + x];
-    //        cnt[ch]++;
-    //    }
-    //}
-    //double ref[4];
-    //for (int ch = 0; ch < 4; ++ch)
-    //    ref[ch] = (cnt[ch] > 0) ? (sum[ch] / cnt[ch]) : 1.0;
-
-    //// ---- 2. 遍历网格节点，计算每个节点四个通道的增益 ----
-    //std::vector<float> gains[4];
-    //for (int ch = 0; ch < 4; ++ch)
-    //    gains[ch].resize(gc * gr);
-
-    //float step_x = (w - 1) / static_cast<float>(gc - 1);
-    //float step_y = (h - 1) / static_cast<float>(gr - 1);
-    //const int RADIUS = 2;  // 采样窗口半径 2（即 5x5 窗口）
-
-    //for (int gy = 0; gy < gr; ++gy) {
-    //    for (int gx = 0; gx < gc; ++gx) {
-    //        int nx = static_cast<int>(std::round(gx * step_x));
-    //        int ny = static_cast<int>(std::round(gy * step_y));
-
-    //        double node_sum[4] = { 0.0 };
-    //        int node_cnt[4] = { 0 };
-
-    //        for (int dy = -RADIUS; dy <= RADIUS; ++dy) {
-    //            for (int dx = -RADIUS; dx <= RADIUS; ++dx) {
-    //                int px = std::clamp(nx + dx, 0, w - 1);
-    //                int py = std::clamp(ny + dy, 0, h - 1);
-    //                int ch = (py & 1) ? ((px & 1) ? 3 : 2) : ((px & 1) ? 1 : 0);
-    //                node_sum[ch] += raw[py * w + px];
-    //                node_cnt[ch]++;
-    //            }
-    //        }
-
-    //        for (int ch = 0; ch < 4; ++ch) {
-    //            float mean = (node_cnt[ch] > 0) ? (node_sum[ch] / node_cnt[ch]) : 1.0f;
-    //            float gain = (mean > 0.1f && ref[ch] > 0.1f) ? (ref[ch] / mean) : 1.0f;
-    //            //gains[ch][gy * gc + gx] = std::clamp(gain, 1.0f, 4.0f);
-    //            gains[ch][gy * gc + gx] = gain;
-
-    //        }
-    //    }
-    //}
+void LSCGridCorrection::generateGainTables(const std::vector<uint16_t>& raw) {
+    std::array<std::array<double, TOTAL_NODES>, 4> gain_ch;
     gain_ch = GenerateGainTables(raw);
     for (int ch = 0; ch < 4; ++ch)
     {
+        double minGain = 65535.0, maxGain = 0.0;
+        std::cout << "\n**Channel " << channelNames[ch] << " Gain: ";
         for (int i = 0; i < TOTAL_NODES; i++)
         {
-
-            lsc.gains_[ch][i] = gain_ch[ch][i];
+            gains_[ch][i] = gain_ch[ch][i];
+            minGain = std::min(minGain, gain_ch[ch][i]);
+            maxGain = std::max(maxGain, gain_ch[ch][i]);
+            if (i % grid_cols_ == 0) std::cout << "\n";
+            std::cout << std::left << std::setw(8) << std::setprecision(6) << gains_[ch][i];
         }
+        std::cout << "\n **Channel " << channelNames[ch]
+            << ": Gain range [" << minGain << ", " << maxGain << "]\n";
     }
-    // ---- 3. 将生成的增益表设置到校正对象中 ----
-    /*for (int ch = 0; ch < 4; ++ch)
-        lsc.setGainTable(ch, gains_[ch]);*/
 }
 
 /**
  * @brief 将增益图保存为 PGM 格式（灰度图，亮度代表增益大小）
  * @param map     增益矩阵（按行优先存储）
- * @param w       图像宽度
- * @param h       图像高度
+ * @param ch       颜色通道0:R、1:Gr、2:Gb、3:B
  * @param fname   输出文件名
- * @param min_g   显示的最小增益（钳位）
- * @param max_g   显示的最大增益（钳位）
+ * @param gain_w   额外增益权重
  */
-void LSCGridCorrection::saveGainMap(const std::vector<float>& map, int w, int h,
+void LSCGridCorrection::saveGainMap(std::vector<float>& map,const int ch,
     const std::string& fname,
-    float min_g = 1.0f, float max_g = 2.5f) {
-    std::vector<unsigned char> img(w * h);
-    for (int i = 0; i < w * h; ++i) {
-        float g = std::clamp(map[i], min_g, max_g);
-        img[i] = static_cast<unsigned char>((g - min_g) / (max_g - min_g) * 255.0f);
+    float gain_w = 1.0f) {
+    for (int y = 0; y < height_; ++y) {
+        for (int x = 0; x < width_; ++x) {
+            //int ch = (y & 1) ? ((x & 1) ? 3 : 2) : ((x & 1) ? 1 : 0);
+            map[y * width_ + x] = getGainAtPixel(x, y, ch);  // 0:R 通道
+        }
+    }
+    std::vector<unsigned char> img(width_ * height_);
+    float min_g = map[0], max_g = map[0];
+    for (int i = 0; i < width_ * height_; ++i) {
+        min_g = std::min(min_g, map[i]);
+        max_g = std::max(max_g, map[i]);
+        img[i] = static_cast<unsigned char>((img[i] - min_g) / (max_g - min_g) * 255.0f * gain_w);
     }
     std::ofstream fout(fname, std::ios::binary);
-    fout << "P5\n" << w << " " << h << "\n255\n";
+    fout << "P5\n" << width_ << " " << height_ << "\n255\n";
     fout.write(reinterpret_cast<const char*>(img.data()), img.size());
 }
 
-std::array<std::array<double, TOTAL_NODES>, 4> GenerateGainTables(const std::vector<uint16_t>& raw)
+std::array<std::array<double, TOTAL_NODES>, 4> LSCGridCorrection::GenerateGainTables(const std::vector<uint16_t>& raw)
 {
     // 2. 分 17*13 块，计算各 RGGB 通道平均值
     double sum[4][TOTAL_NODES] = {};
     int cnt[4][TOTAL_NODES] = {};
 
-    for (int y = 0; y < HEIGHT; ++y) {
-        for (int x = 0; x < WIDTH; ++x) {
+    for (int y = 0; y < height_; ++y) {
+        for (int x = 0; x < width_; ++x) {
             int kx = static_cast<int>(x / BlockWidth);
             int ky = static_cast<int>(y / BlockHeight);
             // 边界保护
-            if (kx >= GRID_COLS) kx = GRID_COLS - 1;
-            if (ky >= GRID_ROWS) ky = GRID_ROWS - 1;
+            if (kx >= grid_cols_) kx = grid_cols_ - 1;
+            if (ky >= grid_rows_) ky = grid_rows_ - 1;
 
             int ch = (y & 1) ? ((x & 1) ? 3 : 2) : ((x & 1) ? 1 : 0);
-            int idx = ky * GRID_COLS + kx;
-            sum[ch][idx] += raw[y * WIDTH + x];
+            int idx = ky * grid_cols_ + kx;
+            sum[ch][idx] += raw[y * width_ + x];
             cnt[ch][idx]++;
         }
     }
@@ -236,7 +182,6 @@ std::array<std::array<double, TOTAL_NODES>, 4> GenerateGainTables(const std::vec
             }
         }
     }
-    const char* channelNames[] = { "R", "Gr", "Gb", "B" };
     // 4. 计算增益表
     std::array<std::array<double, TOTAL_NODES>, 4> ch_gain = {};
     for (int ch = 0; ch < 4; ++ch) {
@@ -247,11 +192,31 @@ std::array<std::array<double, TOTAL_NODES>, 4> GenerateGainTables(const std::vec
             ch_gain[ch][i] = (ch_max[ch] > 0.0) ? (ch_max[ch] / aver[ch][i]) : 1.0;
             minAver = std::min(minAver, aver[ch][i]);
             maxAver = std::max(maxAver, aver[ch][i]);
-            if (i % GRID_COLS == 0) std::cout << "\n";
+            if (i % grid_cols_ == 0) std::cout << "\n";
             std::cout << std::left << std::setw(8) << std::setprecision(6) << aver[ch][i];
         }
         std::cout << "\n **Channel " << channelNames[ch]
             << ": Average range [" << minAver << ", " << maxAver << "]\n";
     }
     return ch_gain;
+}
+
+/**
+ * @brief 获取当前时间的字符串表示
+ * @param format 时间格式，默认 "YYYYMMDD_HHMMSS"
+ * @return 时间戳字符串
+ */
+std::string LSCGridCorrection::getCurrentTimeString() {
+    auto now = std::chrono::system_clock::now();
+    auto now_time_t = std::chrono::system_clock::to_time_t(now);
+
+    std::tm local_tm = {};  // 初始化为零
+    // localtime_s 的签名：errno_t localtime_s(tm* tm, const time_t* time)
+    if (localtime_s(&local_tm, &now_time_t) != 0) {
+        throw std::runtime_error("Failed to get local time");
+    }
+
+    std::ostringstream oss;
+    oss << std::put_time(&local_tm, "%Y%m%d_%H%M%S");
+    return oss.str();
 }
